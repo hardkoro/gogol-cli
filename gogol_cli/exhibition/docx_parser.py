@@ -354,15 +354,20 @@ def parse_exhibition_folder(folder_path: str) -> ParsedExhibition:
     Displays interactive prompts so the user can confirm or correct the
     parsed exhibition title and per-book bibliographic fields.
     """
+    # Files may sit directly in the folder or in arbitrarily named subfolders;
+    # numbering is global across them, so work with paths relative to folder_path.
     all_docx = [
-        f for f in os.listdir(folder_path) if f.endswith(".docx") and not f.startswith("~$")
+        os.path.relpath(os.path.join(root, f), folder_path)
+        for root, _, files in os.walk(folder_path)
+        for f in files
+        if f.endswith(".docx") and not f.startswith("~$")
     ]
 
     numbered = sorted(
-        (f for f in all_docx if f[0].isdigit()),
-        key=lambda f: int(m.group(1)) if (m := re.match(r"^(\d+)", f)) else 0,
+        (f for f in all_docx if os.path.basename(f)[0].isdigit()),
+        key=lambda f: int(re.match(r"^(\d+)", os.path.basename(f)).group(1)),  # type: ignore[union-attr]
     )
-    unnumbered = [f for f in all_docx if not f[0].isdigit()]
+    unnumbered = sorted(f for f in all_docx if not os.path.basename(f)[0].isdigit())
 
     if not numbered:
         raise ValueError(f"No numbered .docx files found in: {folder_path}")
