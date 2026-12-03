@@ -353,7 +353,14 @@ def _prompt_event_details(parsed: ParsedEvent) -> ParsedEvent:
     description = parsed.description  # Keep as-is, user can edit separately if needed
 
     price = typer.prompt("Price", default=parsed.price)
-    purchase_link = typer.prompt("Purchase link", default=parsed.purchase_link)
+    purchase_links = parsed.purchase_links
+    if purchase_links:
+        typer.echo("Purchase link per date (from the file):")
+        for dt, link in zip(date_times, purchase_links, strict=True):
+            typer.echo(f"  {dt.strftime('%Y-%m-%d %H:%M')}: {link}")
+        purchase_link = purchase_links[0]
+    else:
+        purchase_link = typer.prompt("Purchase link", default=parsed.purchase_link)
     registration_link = typer.prompt("Registration link", default=parsed.registration_link)
     tags = typer.prompt("Tags (comma-separated)", default=parsed.tags)
 
@@ -366,6 +373,7 @@ def _prompt_event_details(parsed: ParsedEvent) -> ParsedEvent:
             "description": description,
             "price": price,
             "purchase_link": purchase_link,
+            "purchase_links": purchase_links,
             "registration_link": registration_link,
             "tags": tags,
             "address": address,
@@ -424,11 +432,23 @@ def split_event_blocks(paragraphs: list[str]) -> list[list[str]]:
     return [paragraphs[s:e] for s, e in zip(starts, ends, strict=True)]
 
 
-def _scan_trailing_fields(paragraphs: list[str], start_idx: int) -> tuple[str, str, str, int]:
+def _link_label_date(para: str) -> tuple[int, int] | None:
+    """Return (month, day) for a label like 'Это ссылка на 2 января:', else None."""
+    match = re.search(r"ссылка на [^\d]*?(\d{1,2})\s+([а-я]+)", _strip_html_tags(para).lower())
+    if match is None or match.group(2) not in _RUSSIAN_MONTHS:
+        return None
+    return _RUSSIAN_MONTHS[match.group(2)], int(match.group(1))
+
+
+def _scan_trailing_fields(
+    paragraphs: list[str], start_idx: int
+) -> tuple[str, str, str, int, dict[tuple[int, int], str]]:
     """Scan paragraphs from the end for price and links.
 
-    Returns (price, purchase_link, registration_link, description_end_idx).
+    Returns (price, purchase_link, registration_link, description_end_idx, links_by_date),
+    where links_by_date maps (month, day) to the link of a per-date 'ссылка на D месяца' pair.
     """
+    links_by_date: dict[tuple[int, int], str] = {}
     price = ""
     purchase_link = ""
     registration_link = ""
@@ -440,6 +460,11 @@ def _scan_trailing_fields(paragraphs: list[str], start_idx: int) -> tuple[str, s
             extracted_link = _extract_link(para)
             if extracted_link:
                 prev_para = paragraphs[i - 1] if i > start_idx + 1 else ""
+                label_date = _link_label_date(prev_para)
+                if label_date is not None:
+                    links_by_date[label_date] = extracted_link
+                    description_end_idx = i - 1  # drop the label line too
+                    continue
                 if _is_registration_line(para, prev_para):
                     registration_link = extracted_link
                 else:
@@ -452,7 +477,7 @@ def _scan_trailing_fields(paragraphs: list[str], start_idx: int) -> tuple[str, s
                 price = extracted_price
                 description_end_idx = i
 
-    return price, purchase_link, registration_link, description_end_idx
+    return price, purchase_link, registration_link, description_end_idx, links_by_date
 
 
 def _resolve_final_address(address: str | None, description_html: str, tail_text: str = "") -> str:
@@ -477,9 +502,15 @@ def _parse_event_block(
     """Parse the paragraphs of a single event into a ParsedEvent."""
     name = _strip_html_tags(paragraphs[0])
     date_times, date_time_idx = _extract_date_times(paragraphs)
-    price, purchase_link, registration_link, description_end_idx = _scan_trailing_fields(
-        paragraphs, date_time_idx
+    price, purchase_link, registration_link, description_end_idx, links_by_date = (
+        _scan_trailing_fields(paragraphs, date_time_idx)
     )
+    purchase_links: list[str] = []
+    if links_by_date:
+        purchase_links = [
+            links_by_date.get((dt.month, dt.day), purchase_link) for dt in date_times
+        ]
+        purchase_link = purchase_links[0]
 
     description_paras = paragraphs[date_time_idx + 1 : description_end_idx]
     address, filtered_description_paras = _extract_address(description_paras)
@@ -493,6 +524,7 @@ def _parse_event_block(
         description=description_html,
         price=price,
         purchase_link=purchase_link,
+        purchase_links=purchase_links,
         registration_link=registration_link,
         tags=_build_default_tags(name, price),
         address=final_address,

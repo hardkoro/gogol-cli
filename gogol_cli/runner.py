@@ -138,7 +138,7 @@ async def create_exhibition(
     cli_service = GogolCLIService(database_client, ssh_file_manager, dry_run)
 
     exhibition_url = await cli_service.create_exhibition(parsed, active_from)
-    typer.echo(f"\n✓ Created exhibition «{parsed.title}» — {exhibition_url}")
+    typer.echo(f"\n✓ Created exhibition {parsed.title} — {exhibition_url}")
 
 
 async def create_virtual_exhibition(
@@ -155,7 +155,7 @@ async def create_virtual_exhibition(
     cli_service = GogolCLIService(database_client, ssh_file_manager, dry_run)
 
     exhibition_url = await cli_service.create_virtual_exhibition(parsed)
-    typer.echo(f"\n✓ Created virtual exhibition «{parsed.title}» — {exhibition_url}")
+    typer.echo(f"\n✓ Created virtual exhibition {parsed.title} — {exhibition_url}")
 
 
 def _collect_docx_files(folder_path: str) -> list[str]:
@@ -259,8 +259,6 @@ async def _process_single_event(
             docx_file=docx_file,
             image_files=image_files,
             force_inactive=force_inactive,
-            # The docx-stem image match only makes sense for the first event of a file
-            match_stem=number == 1,
         )
 
 
@@ -270,7 +268,6 @@ async def _create_event(
     docx_file: str,
     image_files: dict[str, str],
     force_inactive: bool,
-    match_stem: bool,
 ) -> None:
     confirmed_event = _prompt_event_details(parsed_event)
 
@@ -281,7 +278,7 @@ async def _create_event(
         matched_image_data, matched_image_filename = _pick_image_for_event(
             confirmed_event.date_times[0],
             image_files,
-            docx_stem=os.path.splitext(docx_file)[0] if match_stem else "",
+            docx_stem=os.path.splitext(docx_file)[0],
         )
         if matched_image_data is None or matched_image_filename is None:
             matched_image_data, matched_image_filename = _load_default_event_image()
@@ -289,14 +286,18 @@ async def _create_event(
                 typer.echo(f"Using default image: {matched_image_filename}")
 
     # Process each date/time occurrence
-    for event_date_time in confirmed_event.date_times:
+    for idx, event_date_time in enumerate(confirmed_event.date_times):
         is_active = False if force_inactive else confirmed_event.is_active
         event_data: EventData = {
             "name": confirmed_event.name,
             "event_date_time": event_date_time,
             "description_html": confirmed_event.description,
             "price": confirmed_event.price,
-            "purchase_link": confirmed_event.purchase_link,
+            "purchase_link": (
+                confirmed_event.purchase_links[idx]
+                if confirmed_event.purchase_links
+                else confirmed_event.purchase_link
+            ),
             "registration_link": confirmed_event.registration_link,
             "tags": confirmed_event.tags,
             "address": confirmed_event.address,

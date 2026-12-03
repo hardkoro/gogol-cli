@@ -737,9 +737,12 @@ class GogolCLIService:
         )
 
     async def _build_inline_images_html(
-        self, session: AsyncSession, images: list[tuple[bytes, str]]
+        self,
+        session: AsyncSession,
+        images: list[tuple[bytes, str]],
+        width: int | None = const.EVENT_INLINE_IMAGE_WIDTH,
     ) -> str:
-        """Upload *images* and return an HTML paragraph embedding them at a fixed width."""
+        """Upload *images* and return an HTML paragraph embedding them (native size if no width)."""
         tags: list[str] = []
         for data, filename in images:
             subdir = self._db.generate_new_subdir()
@@ -754,9 +757,8 @@ class GogolCLIService:
             await self._db.insert_new_file_with_subdir(
                 session, subdir, filename, len(data), height, width
             )
-            tags.append(
-                f'<img src="/upload/{subdir}/{filename}" width="{const.EVENT_INLINE_IMAGE_WIDTH}">'
-            )
+            width_attr = f' width="{width}"' if width else ""
+            tags.append(f'<img src="/upload/{subdir}/{filename}"{width_attr}>')
         return f"\n<p>{' '.join(tags)}</p>"
 
     @staticmethod
@@ -952,11 +954,24 @@ class GogolCLIService:
 
             section_id = await self._db.insert_book_section(session, parsed.title)
 
+            detail_text = parsed.detail_text
+            for data, filename in parsed.detail_images:
+                html = await self._build_inline_images_html(
+                    session, [(data, filename)], width=None
+                )
+                marker = f"<p>[[IMG:{filename}]]</p>"
+                # Unreferenced images fall back to the end of the text.
+                detail_text = (
+                    detail_text.replace(marker, html.strip())
+                    if marker in detail_text
+                    else detail_text + html
+                )
+
             exhibition_id = await self._db.insert_exhibition_element(
                 session,
                 title=parsed.title,
                 preview_text=parsed.preview_text,
-                detail_text=parsed.detail_text,
+                detail_text=detail_text,
                 preview_picture_id=illus_file_id,
                 detail_picture_id=illus_file_id,
                 active_from=active_from,

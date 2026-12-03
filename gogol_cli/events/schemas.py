@@ -15,6 +15,7 @@ class ParsedEvent(BaseModel):
     description: str  # HTML format
     price: str
     purchase_link: str
+    purchase_links: list[str] = []  # Per-date links aligned with date_times; empty = use purchase_link
     registration_link: str
     tags: str
     address: str  # Event address (extracted or inferred)

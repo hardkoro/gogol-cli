@@ -12,6 +12,10 @@ import typer
 from gogol_cli.exhibition.schemas import BibInfo, ParsedBook, ParsedExhibition
 
 _WNS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_ANS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+_RNS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+# Placeholder paragraph "[[IMG:file.jpg]]"; the service swaps it for an uploaded <img>.
+IMG_MARK = "[[IMG:"
 
 # Quote pairs (open, close) that may wrap exhibition titles.
 # «» must be first so it is detected before being re-wrapped.
@@ -80,11 +84,21 @@ def _first_sentence(text: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _get_paragraphs(tree: ET.ElementTree[ET.Element]) -> list[str]:
-    """Extract collapsed, stripped, non-empty paragraph texts."""
+def _get_paragraphs(
+    tree: ET.ElementTree[ET.Element], rels: dict[str, str] | None = None
+) -> list[str]:
+    """Extract collapsed, stripped, non-empty paragraph texts.
+
+    With *rels* (rId -> media filename), an embedded image yields an
+    ``IMG_MARK`` placeholder entry just before its paragraph's text.
+    """
     ns = {"w": _WNS}
     result = []
     for p in tree.findall(".//w:p", ns):
+        for blip in p.iter(f"{{{_ANS}}}blip"):
+            name = (rels or {}).get(blip.get(f"{{{_RNS}}}embed", ""))
+            if name:
+                result.append(f"{IMG_MARK}{name}]]")
         runs = p.findall(".//w:t", ns)
         text = "".join(r.text or "" for r in runs)
         text = _collapse_spaces(text)
@@ -99,6 +113,16 @@ def _extract_image(zf: zipfile.ZipFile) -> tuple[bytes, str] | None:
         if name.startswith("word/media/"):
             return zf.read(name), os.path.basename(name)
     return None
+
+
+def _extract_all_images(path: str) -> list[tuple[bytes, str]]:
+    """Return every (bytes, filename) embedded in a docx, in media-name order."""
+    with zipfile.ZipFile(path) as zf:
+        names = sorted(
+            (n for n in zf.namelist() if n.startswith("word/media/")),
+            key=lambda n: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", n)],
+        )
+        return [(zf.read(n), os.path.basename(n)) for n in names]
 
 
 def _is_author_line(text: str) -> bool:
@@ -153,14 +177,14 @@ def _parse_bib(author_line: str | None, bib_line: str) -> BibInfo:
 
     # City and publisher: `. - CITY : PUBLISHER`
     city_pub_match = re.search(
-        r"\.\s*-\s*([^:\-\n]+?)\s*:\s*([^,;\-\n]+?)(?:,\s*\d{4}|[.;]|-\s*\d)",
+        r"\.\s*-\s*(?!\d)((?:[^:\-\n]|(?<=\w)-(?=\w))+?)\s*:\s*((?:[^,;\-\n]|(?<=\w)-(?=\w))+?)(?:,\s*\d{4}|[.;]|-\s*\d)",
         bib,
     )
     city = city_pub_match.group(1).strip() if city_pub_match else ""
     publisher = city_pub_match.group(2).strip() if city_pub_match else ""
 
     # Title: everything before first ` / ` or `. - `
-    title_match = re.match(r"^(.+?)(?:\s+/\s+|\.\s+-\s)", bib)
+    title_match = re.match(r"^(.+?)(?:\s*/\s+|\.\s+-\s)", bib)
     title = title_match.group(1).strip() if title_match else bib.split(". ")[0].strip()
 
     author = author_line.strip() if author_line else ""
@@ -273,7 +297,13 @@ def _parse_title_file(path: str) -> tuple[str, str, str]:
     with zipfile.ZipFile(path) as zf:
         with zf.open("word/document.xml") as f:
             tree = ET.parse(f)
-    paragraphs = _get_paragraphs(tree)
+        with zf.open("word/_rels/document.xml.rels") as f:
+            rels = {
+                r.get("Id", ""): os.path.basename(r.get("Target", ""))
+                for r in ET.parse(f).getroot()
+                if r.get("Type", "").endswith("/image")
+            }
+    paragraphs = _get_paragraphs(tree, rels)
     if not paragraphs:
         raise ValueError(f"Empty title file: {path}")
 
@@ -294,7 +324,8 @@ def _parse_title_file(path: str) -> tuple[str, str, str]:
     html_parts.extend(f"<p>{p}</p>" for p in body if p)
 
     detail_text = "\n".join(html_parts)
-    preview_text = f"<p>{body[0]}</p>" if body else ""
+    text_body = [p for p in body if not p.startswith(IMG_MARK)]
+    preview_text = f"<p>{text_body[0]}</p>" if text_body else ""
     return title, detail_text, preview_text
 
 
@@ -319,6 +350,9 @@ def _parse_book_file(path: str, sort: int) -> ParsedBook:
 
     paragraphs = _get_paragraphs(tree)
 
+    # Stray leading dots/spaces (".Автор, Имя") break author and title detection.
+    if paragraphs:
+        paragraphs[0] = paragraphs[0].lstrip(". ")
     if len(paragraphs) > 1 and _is_author_line(paragraphs[0]):
         author_line: str | None = paragraphs[0]
         bib_line = paragraphs[1]
@@ -379,7 +413,9 @@ def parse_exhibition_folder(folder_path: str) -> ParsedExhibition:
     illustration_file = unnumbered[0]
 
     # --- Title & description ---
-    title, detail_text, preview_text = _parse_title_file(os.path.join(folder_path, title_file))
+    title_path = os.path.join(folder_path, title_file)
+    title, detail_text, preview_text = _parse_title_file(title_path)
+    detail_images = _extract_all_images(title_path)
     title = _prompt_title(title)
 
     # --- Illustration ---
@@ -398,6 +434,7 @@ def parse_exhibition_folder(folder_path: str) -> ParsedExhibition:
         title=title,
         detail_text=detail_text,
         preview_text=preview_text,
+        detail_images=detail_images,
         illustration_data=illus_data,
         illustration_filename=illus_filename,
         books=books,

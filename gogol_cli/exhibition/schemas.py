@@ -35,6 +35,7 @@ class ParsedExhibition(BaseModel):
     title: str
     detail_text: str
     preview_text: str
+    detail_images: list[tuple[bytes, str]] = []
     illustration_data: bytes
     illustration_filename: str
     books: list[ParsedBook]

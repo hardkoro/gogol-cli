@@ -61,3 +61,20 @@ def test_parse_event_block_fields() -> None:
     assert [d.replace(year=2000) for d in second.date_times] == [datetime(2000, 12, 7, 17, 0)]
     assert "Описание второго" in second.description
     assert "Описание первого" not in second.description
+
+
+def test_per_date_links_are_matched_and_labels_dropped() -> None:
+    block = [
+        "Концерт",
+        "2 января в 19:00",
+        "3 января в 19:00",
+        "Описание концерта, достаточно длинное.",
+        "Это ссылка на 2 января:",
+        "https://example.com/a",
+        "Это ссылка на билеты 3 января:",
+        "https://example.com/b",
+    ]
+    event = _parse_event_block(block, [])
+    assert event.purchase_links == ["https://example.com/a", "https://example.com/b"]
+    assert event.purchase_link == "https://example.com/a"
+    assert "ссылка" not in event.description
