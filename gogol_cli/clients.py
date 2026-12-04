@@ -1501,8 +1501,20 @@ class DatabaseClient:
         element_id: int,
         exhibit_from: datetime,
         exhibit_to: datetime,
+        new_wing: bool = False,
+        ticket_url: str = "",
     ) -> None:
-        """Set the fixed type/location properties and exhibit dates on an art exhibition."""
+        """Set the type/location properties, exhibit dates, and optional ticket link."""
+        type_value = (
+            const.ART_EXHIBITION_PROP_TYPE_NEW_WING_VALUE
+            if new_wing
+            else const.ART_EXHIBITION_PROP_TYPE_VALUE
+        )
+        location_value = (
+            const.ART_EXHIBITION_PROP_LOCATION_NEW_WING_VALUE
+            if new_wing
+            else const.ART_EXHIBITION_PROP_LOCATION_VALUE
+        )
         from_str = exhibit_from.strftime("%Y-%m-%d 00:00:00")
         to_str = exhibit_to.strftime("%Y-%m-%d 00:00:00")
         from_year = float(exhibit_from.year)
@@ -1522,8 +1534,8 @@ class DatabaseClient:
             """),
             {
                 "prop9": const.ART_EXHIBITION_PROP_TYPE_ID,
-                "val9": str(const.ART_EXHIBITION_PROP_TYPE_VALUE),
-                "enum9": const.ART_EXHIBITION_PROP_TYPE_VALUE,
+                "val9": str(type_value),
+                "enum9": type_value,
                 "prop54": const.ART_EXHIBITION_PROP_ACTIVE_FROM_ID,
                 "from_str": from_str,
                 "from_year": from_year,
@@ -1532,11 +1544,33 @@ class DatabaseClient:
                 "to_year": to_year,
                 "prop66": const.ART_EXHIBITION_PROP_SORT_ID,
                 "prop121": const.ART_EXHIBITION_PROP_LOCATION_ID,
-                "val121": str(const.ART_EXHIBITION_PROP_LOCATION_VALUE),
-                "enum121": const.ART_EXHIBITION_PROP_LOCATION_VALUE,
+                "val121": str(location_value),
+                "enum121": location_value,
                 "id": element_id,
             },
         )
+
+        extra: list[tuple[int, str, int | None]] = []
+        if new_wing:
+            extra.append(
+                (
+                    const.ART_EXHIBITION_PROP_SHOW_ON_NEW_WING_ID,
+                    str(const.ART_EXHIBITION_PROP_SHOW_ON_NEW_WING_VALUE),
+                    const.ART_EXHIBITION_PROP_SHOW_ON_NEW_WING_VALUE,
+                )
+            )
+        if ticket_url.strip():
+            extra.append((const.ART_EXHIBITION_PROP_TICKET_URL_ID, ticket_url.strip(), None))
+        for prop_id, value, enum in extra:
+            await session.execute(
+                text("""
+                    INSERT INTO b_iblock_element_property
+                        (iblock_property_id, iblock_element_id, value,
+                         value_type, value_enum, value_num, description)
+                    VALUES (:prop, :id, :value, 'text', :enum, NULL, NULL)
+                """),
+                {"prop": prop_id, "id": element_id, "value": value, "enum": enum},
+            )
 
     @staticmethod
     async def _get_last_insert_id(session: AsyncSession) -> int:

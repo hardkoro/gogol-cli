@@ -535,6 +535,11 @@ async def add_art_exhibition(
 
     preview_image, detail_image, gallery_images = _select_art_exhibition_images(image_files)
 
+    parsed.new_wing = typer.confirm(
+        "\nPlace in the new wing (otherwise the exhibition hall)?", default=parsed.new_wing
+    )
+    parsed.ticket_url = typer.prompt("Ticket link (empty for none)", default=parsed.ticket_url)
+
     typer.echo("\nExhibition dates (shown on the exhibition page):")
     exhibit_from, exhibit_to = _prompt_dates(parsed.exhibit_from, parsed.exhibit_to)
 

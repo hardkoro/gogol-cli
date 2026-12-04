@@ -16,3 +16,5 @@ class ParsedArtExhibition(BaseModel):
     preview_text: str
     exhibit_from: datetime | None = None
     exhibit_to: datetime | None = None
+    ticket_url: str = ""
+    new_wing: bool = False  # detected from the text; confirmed by the user in the runner

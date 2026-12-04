@@ -1375,6 +1375,8 @@ class GogolCLIService:
                 element_id=exhibition_id,
                 exhibit_from=exhibit_from,
                 exhibit_to=exhibit_to,
+                new_wing=parsed.new_wing,
+                ticket_url=parsed.ticket_url,
             )
 
             gallery_file_ids = await self._db.insert_new_files_batch(session, gallery_uploads)

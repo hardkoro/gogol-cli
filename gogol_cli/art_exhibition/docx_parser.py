@@ -26,10 +26,12 @@ _MONTHS_GENITIVE = {
     "декабря": 12,
 }
 _MONTH_NAME_RE = "|".join(_MONTHS_GENITIVE)
+_TICKET_LINE_RE = re.compile(r"^Билеты?:?\s*(https?://\S+)\s*$", re.IGNORECASE)
+_NEW_WING_RE = re.compile(r"нов\w+\s+крыл", re.IGNORECASE)
 
 # "7 — 25 октября 2026 года" or "28 сентября — 25 октября 2026 года"
 _DATE_RANGE_RE = re.compile(
-    rf"^(\d{{1,2}})(?:\s+(?:{_MONTH_NAME_RE}))?\s*[-–—]\s*"
+    rf"^(\d{{1,2}})(?:\s+(?:{_MONTH_NAME_RE}))?(?:\s+(\d{{4}}))?\s*[-–—]\s*"
     rf"(\d{{1,2}})\s+({_MONTH_NAME_RE})\s+(\d{{4}})\s*(?:г(?:ода)?\.?)?\s*$",
     re.IGNORECASE,
 )
@@ -45,7 +47,7 @@ def _parse_date_range_line(text: str) -> tuple[datetime, datetime] | None:
     if match is None:
         return None
 
-    from_day, to_day, to_month_name, year = match.groups()
+    from_day, from_year, to_day, to_month_name, year = match.groups()
     year_num = int(year)
     to_month = _MONTHS_GENITIVE[to_month_name.lower()]
 
@@ -57,7 +59,7 @@ def _parse_date_range_line(text: str) -> tuple[datetime, datetime] | None:
     )
 
     return (
-        datetime(year_num, from_month, int(from_day)),
+        datetime(int(from_year or year_num), from_month, int(from_day)),
         datetime(year_num, to_month, int(to_day)),
     )
 
@@ -93,6 +95,14 @@ def parse_art_exhibition_file(path: str) -> ParsedArtExhibition:
             exhibit_from, exhibit_to = date_range
             body = body[1:]
 
+    ticket_url = ""
+    for para in body:
+        if match := _TICKET_LINE_RE.match(para):
+            ticket_url = match.group(1)
+            body = [p for p in body if p is not para]  # the link goes to its own field
+            break
+
+    new_wing = bool(_NEW_WING_RE.search(" ".join(body)))
     detail_text = _paragraphs_to_html(body)
     preview_text = f"<p>{body[0]}</p>" if body else ""
 
@@ -102,4 +112,6 @@ def parse_art_exhibition_file(path: str) -> ParsedArtExhibition:
         preview_text=preview_text,
         exhibit_from=exhibit_from,
         exhibit_to=exhibit_to,
+        ticket_url=ticket_url,
+        new_wing=new_wing,
     )

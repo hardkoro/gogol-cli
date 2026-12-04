@@ -195,9 +195,8 @@ def _parse_docx_paragraphs(path: str) -> list[str]:
 
     for p in tree.findall(".//w:p", ns):
         chars: list[str] = []
-        for r in p.findall("w:r", ns):
-            for t in r.findall("w:t", ns):
-                chars.extend(t.text or "")
+        for t in p.iterfind(".//w:t", ns):  # .// so hyperlink runs are included
+            chars.extend(t.text or "")
 
         text = _collapse_spaces("".join(chars))
         if text:
